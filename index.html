@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Loan Management System</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            @apply bg-gray-100 flex items-start justify-center min-h-screen p-4 sm:p-8;
+        }
+        .container {
+            @apply bg-white p-6 sm:p-8 rounded-2xl shadow-xl w-full max-w-4xl;
+        }
+        .form-group {
+            @apply mb-4;
+        }
+        .input-label {
+            @apply block text-gray-700 text-sm font-semibold mb-2;
+        }
+        .input-field {
+            @apply w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 transition duration-200;
+        }
+        .loan-list-container {
+            @apply mt-8;
+        }
+        .loan-item {
+            @apply bg-gray-50 p-4 rounded-xl shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 transition transform hover:scale-[1.01];
+        }
+        .loan-details {
+            @apply flex-grow;
+        }
+        .loan-name {
+            @apply text-lg font-bold text-gray-800;
+        }
+        .loan-meta {
+            @apply text-sm text-gray-500;
+        }
+        .loan-amount {
+            @apply text-xl font-bold text-blue-600;
+        }
+        .action-buttons {
+            @apply mt-4 sm:mt-0 sm:ml-4 flex space-x-2;
+        }
+        .action-btn {
+            @apply px-4 py-2 rounded-lg text-white font-medium transition duration-200 hover:opacity-80;
+        }
+        #message-box {
+            @apply fixed bottom-4 right-4 bg-green-500 text-white p-4 rounded-lg shadow-lg transition-transform duration-300;
+        }
+        .header-section {
+            @apply flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6;
+        }
+        .user-id-display {
+            @apply text-sm text-gray-500 font-mono mt-2 sm:mt-0;
+        }
+        .overdue {
+            @apply text-red-500 font-bold;
+        }
+        .archived {
+            @apply bg-gray-200;
+        }
+        .report-section {
+            @apply mt-8 bg-gray-50 p-6 rounded-2xl shadow-inner;
+        }
+        .capital-section {
+            @apply mt-8 bg-gray-50 p-6 rounded-2xl shadow-inner;
+        }
+        .filter-sort-section {
+            @apply mt-8 flex flex-col sm:flex-row sm:items-center justify-between space-y-4 sm:space-y-0;
+        }
+        .modal {
+            @apply fixed inset-0 bg-gray-900 bg-opacity-50 flex items-center justify-center p-4 z-50;
+        }
+        .modal-content {
+            @apply bg-white p-6 rounded-xl shadow-2xl w-full max-w-md;
+        }
+    </style>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, collection, addDoc, onSnapshot, updateDoc, getDoc, getDocs, setDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+
+        // Set Firebase debug logs
+        setLogLevel('debug');
+
+        // Global variables for Firebase
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        let db;
+        let auth;
+        let userId = '';
+        let currentFilter = 'active';
+        let currentSort = 'dueDate';
+
+        // UI elements
+        const loanForm = document.getElementById('loanForm');
+        const loansList = document.getElementById('loansList');
+        const messageBox = document.getElementById('message-box');
+        const userIdDisplay = document.getElementById('userIdDisplay');
+        const reportMonthInput = document.getElementById('reportMonth');
+        const generateReportBtn = document.getElementById('generateReportBtn');
+        const reportOutput = document.getElementById('reportOutput');
+        const addSampleDataBtn = document.getElementById('addSampleDataBtn');
+        const totalCapitalInput = document.getElementById('totalCapitalInput');
+        const setCapitalBtn = document.getElementById('setCapitalBtn');
+        const capitalReportOutput = document.getElementById('capitalReportOutput');
+        const filterButtons = document.querySelectorAll('.filter-btn');
+        const sortSelect = document.getElementById('sortSelect');
+        const modalContainer = document.getElementById('modalContainer');
+        const closeModalBtn = document.getElementById('closeModalBtn');
+        const modalContent = document.getElementById('modalContent');
+        const loanDateInput = document.getElementById('loanDate');
+
+        // Set default loan date to today
+        loanDateInput.valueAsDate = new Date();
+
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+        auth = getAuth(app);
+
+        // Handle user authentication
+        async function authenticateUser() {
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                userId = auth.currentUser.uid;
+                userIdDisplay.textContent = `Your User ID: ${userId}`;
+                console.log("Authentication successful. User ID:", userId);
+                startListeners();
+            } catch (error) {
+                console.error("Firebase authentication failed:", error);
+                showMessageBox('Error signing in. Please check the console.', 'bg-red-500');
+            }
+        }
+
+        // Show a temporary message box
+        function showMessageBox(message, colorClass = 'bg-green-500') {
+            messageBox.textContent = message;
+            messageBox.className = `fixed bottom-4 right-4 text-white p-4 rounded-lg shadow-lg transition-transform duration-300 translate-y-0 ${colorClass}`;
+            setTimeout(() => {
+                messageBox.classList.add('translate-y-full');
+            }, 3000);
+        }
+        
+        // Calculate compound interest based on loan creation date
+        function calculateCurrentAmount(principal, rate, createdAt, dueDate) {
+            const now = new Date();
+            const created = new Date(createdAt.seconds * 1000);
+            const due = new Date(dueDate.seconds * 1000);
+
+            // Calculate months elapsed since loan creation
+            let monthsElapsed = (now.getFullYear() - created.getFullYear()) * 12 + now.getMonth() - created.getMonth();
+            if (now.getDate() < created.getDate()) {
+                monthsElapsed--;
+            }
+            
+            // Apply compound interest for each month elapsed
+            let currentAmount = principal;
+            for (let i = 0; i < monthsElapsed + 1; i++) {
+                currentAmount += currentAmount * rate;
+            }
+
+            const isOverdue = now > due;
+
+            return {
+                currentAmount: currentAmount,
+                isOverdue: isOverdue
+            };
+        }
+
+        // Render payments to the modal
+        async function renderPayments(loanId) {
+            modalContent.innerHTML = '<h3 class="text-xl font-bold mb-4">Payment History</h3>';
+            const paymentsCollectionRef = collection(db, 'artifacts', appId, 'users', userId, 'loans', loanId, 'payments');
+            const paymentsSnapshot = await getDocs(paymentsCollectionRef);
+            
+            if (paymentsSnapshot.empty) {
+                modalContent.innerHTML += '<p class="text-gray-500">No payments found for this loan.</p>';
+            } else {
+                paymentsSnapshot.forEach(doc => {
+                    const payment = doc.data();
+                    const paymentElement = document.createElement('div');
+                    paymentElement.className = 'bg-gray-100 p-3 rounded-lg mb-2';
+                    paymentElement.innerHTML = `
+                        <div class="text-gray-800 font-medium">P${payment.amount.toFixed(2)}</div>
+                        <div class="text-sm text-gray-500">Paid on ${new Date(payment.paidAt.seconds * 1000).toLocaleString()}</div>
+                        <div class="text-sm text-gray-500">Remaining Principal: P${payment.remainingPrincipal.toFixed(2)}</div>
+                    `;
+                    modalContent.appendChild(paymentElement);
+                });
+            }
+            modalContainer.classList.remove('hidden');
+        }
+
+        // Render loans to the UI with filtering and sorting
+        function renderLoans(allLoans) {
+            loansList.innerHTML = '';
+            
+            // Apply filter
+            const filteredLoans = allLoans.filter(loan => loan.status === currentFilter);
+
+            // Apply sort
+            const sortedLoans = filteredLoans.sort((a, b) => {
+                if (currentSort === 'name') {
+                    return a.borrowerName.localeCompare(b.borrowerName);
+                } else if (currentSort === 'principal') {
+                    return a.principal - b.principal;
+                } else if (currentSort === 'dueDate') {
+                    return a.dueDate.seconds - b.dueDate.seconds;
+                }
+                return 0;
+            });
+
+            if (sortedLoans.length === 0) {
+                loansList.innerHTML = '<p class="text-center text-gray-500">No loans found for this filter.</p>';
+                return;
+            }
+
+            sortedLoans.forEach(loan => {
+                const loanItem = document.createElement('div');
+                
+                const { currentAmount, isOverdue } = calculateCurrentAmount(loan.principal, loan.rate, loan.createdAt, loan.dueDate);
+                
+                const amountClass = isOverdue ? 'loan-amount overdue' : 'loan-amount';
+
+                let itemClass = 'loan-item';
+                if (loan.status === 'archived') {
+                    itemClass += ' archived';
+                }
+
+                loanItem.className = itemClass;
+
+                let buttonsHtml = '';
+                if (loan.status === 'active') {
+                    buttonsHtml = `
+                        <div class="flex items-center space-x-2 mt-4 sm:mt-0">
+                            <input type="number" step="0.01" min="0" placeholder="P" class="payment-input w-24 sm:w-32 px-2 py-1 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-blue-500">
+                            <button class="pay-btn action-btn bg-blue-500" data-id="${loan.id}">Pay</button>
+                        </div>
+                        <button class="view-payments-btn action-btn bg-purple-500" data-id="${loan.id}">View Payments</button>
+                        <button class="delete-btn action-btn bg-red-500" data-id="${loan.id}">Delete</button>
+                    `;
+                } else if (loan.status === 'paid') {
+                    buttonsHtml = `
+                        <button class="view-payments-btn action-btn bg-purple-500" data-id="${loan.id}">View Payments</button>
+                        <button class="revert-btn-paid action-btn bg-gray-500" data-id="${loan.id}">Revert</button>
+                        <button class="delete-btn action-btn bg-red-500" data-id="${loan.id}">Delete</button>
+                    `;
+                } else if (loan.status === 'archived') {
+                    buttonsHtml = `
+                        <button class="revert-btn-archive action-btn bg-green-500" data-id="${loan.id}">Revert</button>
+                    `;
+                }
+
+                loanItem.innerHTML = `
+                    <div class="loan-details">
+                        <div class="loan-name">${loan.borrowerName}</div>
+                        <div class="loan-meta">
+                            P${loan.principal.toFixed(2)} at ${loan.rate * 100}% monthly
+                        </div>
+                        <div class="loan-meta">
+                            Loan Date: ${new Date(loan.createdAt.seconds * 1000).toLocaleDateString()} | Due Date: ${new Date(loan.dueDate.seconds * 1000).toLocaleDateString()}
+                        </div>
+                        ${loan.referral ? `<div class="loan-meta">Referred by: ${loan.referral}</div>` : ''}
+                        ${loan.contact ? `<div class="loan-meta">Contact: ${loan.contact}</div>` : ''}
+                        ${isOverdue && loan.status === 'active' ? `<div class="loan-meta overdue">Status: Overdue</div>` : ''}
+                        ${loan.status === 'archived' ? `<div class="loan-meta">Status: Archived</div>` : ''}
+                    </div>
+                    <div class="${amountClass}">
+                        P${loan.status === 'active' ? currentAmount.toFixed(2) : loan.finalAmount.toFixed(2)}
+                    </div>
+                    <div class="action-buttons">
+                        ${buttonsHtml}
+                    </div>
+                `;
+                loansList.appendChild(loanItem);
+            });
+        }
+
+        // Add event listeners for the list (using event delegation)
+        loansList.addEventListener('click', async (e) => {
+            const target = e.target;
+            const loanId = target.dataset.id;
+            if (!loanId) return;
+
+            const loanDocRef = doc(db, 'artifacts', appId, 'users', userId, 'loans', loanId);
+
+            if (target.classList.contains('pay-btn')) {
+                const loanItem = target.closest('.loan-item');
+                const paymentInput = loanItem.querySelector('.payment-input');
+                const paymentAmount = parseFloat(paymentInput.value);
+
+                if (isNaN(paymentAmount) || paymentAmount <= 0) {
+                    showMessageBox('Please enter a valid payment amount.', 'bg-red-500');
+                    return;
+                }
+
+                const docSnap = await getDoc(loanDocRef);
+                const loanData = docSnap.data();
+                
+                const newPrincipal = loanData.principal - paymentAmount;
+                let newStatus = 'active';
+                let finalAmount = null;
+
+                if (newPrincipal <= 0) {
+                    newStatus = 'paid';
+                    finalAmount = loanData.principal;
+                }
+
+                // Add payment to subcollection
+                const paymentsCollectionRef = collection(db, 'artifacts', appId, 'users', userId, 'loans', loanId, 'payments');
+                await addDoc(paymentsCollectionRef, {
+                    amount: paymentAmount,
+                    remainingPrincipal: newPrincipal,
+                    paidAt: new Date()
+                });
+
+                // Update the loan document
+                await updateDoc(loanDocRef, { 
+                    principal: newPrincipal, 
+                    status: newStatus, 
+                    finalAmount: finalAmount, 
+                    updatedAt: new Date() 
+                });
+                showMessageBox(`P${paymentAmount.toFixed(2)} payment applied!`);
+                paymentInput.value = '';
+
+            } else if (target.classList.contains('revert-btn-paid')) {
+                 await updateDoc(loanDocRef, { status: 'active', finalAmount: null, updatedAt: new Date() });
+                showMessageBox('Loan reverted to active!');
+            } else if (target.classList.contains('delete-btn')) {
+                await updateDoc(loanDocRef, { status: 'archived', updatedAt: new Date() });
+                showMessageBox('Loan archived!');
+            } else if (target.classList.contains('revert-btn-archive')) {
+                await updateDoc(loanDocRef, { status: 'active', updatedAt: new Date() });
+                showMessageBox('Loan restored!');
+            } else if (target.classList.contains('view-payments-btn')) {
+                await renderPayments(loanId);
+            }
+        });
+
+        // Add a new loan to the database
+        loanForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const borrowerName = document.getElementById('borrowerName').value;
+            const principal = parseFloat(document.getElementById('principal').value);
+            const rate = parseFloat(document.getElementById('rate').value) / 100;
+            const referral = document.getElementById('referral').value;
+            const contact = document.getElementById('contact').value;
+            const loanDate = new Date(document.getElementById('loanDate').value);
+
+
+            if (!borrowerName || isNaN(principal) || isNaN(rate) || principal <= 0) {
+                showMessageBox('Please fill in all fields with valid numbers.', 'bg-red-500');
+                return;
+            }
+
+            const dueDate = new Date(loanDate.getFullYear(), loanDate.getMonth() + 1, loanDate.getDate());
+
+            const loanData = {
+                borrowerName,
+                principal,
+                rate,
+                referral,
+                contact,
+                createdAt: loanDate,
+                dueDate: dueDate,
+                status: 'active',
+                userId: userId
+            };
+
+            const loansCollection = collection(db, 'artifacts', appId, 'users', userId, 'loans');
+            try {
+                await addDoc(loansCollection, loanData);
+                showMessageBox('Loan added successfully!');
+                loanForm.reset();
+                loanDateInput.valueAsDate = new Date(); // Reset date to today
+            } catch (error) {
+                console.error("Error adding document:", error);
+                showMessageBox('Error adding loan. Check the console.', 'bg-red-500');
+            }
+        });
+
+        // Generate the monthly report
+        generateReportBtn.addEventListener('click', async () => {
+            const selectedMonth = reportMonthInput.value;
+            if (!selectedMonth) {
+                showMessageBox('Please select a month and year.', 'bg-red-500');
+                return;
+            }
+            generateReportBtn.textContent = 'Generating...';
+
+            const [year, month] = selectedMonth.split('-').map(Number);
+            const loansCollection = collection(db, 'artifacts', appId, 'users', userId, 'loans');
+            const snapshot = await getDocs(loansCollection);
+
+            const allLoans = [];
+            snapshot.forEach(doc => allLoans.push({ id: doc.id, ...doc.data() }));
+
+            const newLoansThisMonth = allLoans.filter(loan => {
+                const loanDate = new Date(loan.createdAt.seconds * 1000);
+                return loanDate.getFullYear() === year && loanDate.getMonth() + 1 === month;
+            });
+
+            const paidLoansThisMonth = allLoans.filter(loan => {
+                if (loan.status !== 'paid' || !loan.updatedAt) return false;
+                const paidDate = new Date(loan.updatedAt.seconds * 1000);
+                return paidDate.getFullYear() === year && paidDate.getMonth() + 1 === month;
+            });
+
+            const totalPrincipalNewLoans = newLoansThisMonth.reduce((sum, loan) => sum + loan.principal, 0);
+            const totalPaidAmount = paidLoansThisMonth.reduce((sum, loan) => sum + loan.finalAmount, 0);
+
+            let reportHtml = `
+                <div class="text-center font-bold text-lg mb-4">Report for ${new Date(year, month - 1).toLocaleString('default', { month: 'long', year: 'numeric' })}</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-center">
+                    <div class="bg-blue-100 p-4 rounded-lg">
+                        <div class="text-4xl font-bold text-blue-800">${newLoansThisMonth.length}</div>
+                        <div class="text-sm font-semibold text-blue-700">New Loans</div>
+                    </div>
+                    <div class="bg-blue-100 p-4 rounded-lg">
+                        <div class="text-4xl font-bold text-blue-800">P${totalPrincipalNewLoans.toFixed(2)}</div>
+                        <div class="text-sm font-semibold text-blue-700">New Principal Amount</div>
+                    </div>
+                    <div class="bg-green-100 p-4 rounded-lg">
+                        <div class="text-4xl font-bold text-green-800">${paidLoansThisMonth.length}</div>
+                        <div class="text-sm font-semibold text-green-700">Paid Loans</div>
+                    </div>
+                    <div class="bg-green-100 p-4 rounded-lg">
+                        <div class="text-4xl font-bold text-green-800">P${totalPaidAmount.toFixed(2)}</div>
+                        <div class="text-sm font-semibold text-green-700">Total Paid Amount</div>
+                    </div>
+                </div>
+            `;
+            
+            reportOutput.innerHTML = reportHtml;
+            generateReportBtn.textContent = 'Generate Report';
+            showMessageBox('Report generated successfully!');
+        });
+        
+        // Function to add sample data
+        async function addSampleData() {
+            const loansCollection = collection(db, 'artifacts', appId, 'users', userId, 'loans');
+            const now = new Date();
+            const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate());
+
+            const sampleLoans = [
+                {
+                    borrowerName: 'Jane Doe',
+                    principal: 1000,
+                    rate: 0.25,
+                    referral: 'LinkedIn',
+                    contact: 'jane.doe@example.com',
+                    createdAt: new Date(now.getFullYear(), now.getMonth(), now.getDate()),
+                    dueDate: new Date(now.getFullYear(), now.getMonth() + 1, now.getDate()),
+                    status: 'active'
+                },
+                {
+                    borrowerName: 'John Smith',
+                    principal: 2500,
+                    rate: 0.25,
+                    referral: 'Friend',
+                    contact: '555-1234',
+                    createdAt: lastMonth,
+                    dueDate: new Date(lastMonth.getFullYear(), lastMonth.getMonth() + 1, lastMonth.getDate()),
+                    status: 'paid',
+                    updatedAt: new Date(),
+                    finalAmount: 3125.00
+                },
+                {
+                    borrowerName: 'Peter Jones',
+                    principal: 5000,
+                    rate: 0.25,
+                    referral: 'Website Ad',
+                    contact: 'peter.jones@email.com',
+                    createdAt: new Date(now.getFullYear(), now.getMonth() - 2, now.getDate()),
+                    dueDate: new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()),
+                    status: 'active'
+                },
+                {
+                    borrowerName: 'Alice Johnson',
+                    principal: 1500,
+                    rate: 0.25,
+                    referral: 'Social Media',
+                    contact: 'alice.johnson@example.com',
+                    createdAt: new Date(now.getFullYear(), now.getMonth(), now.getDate()),
+                    dueDate: new Date(now.getFullYear(), now.getMonth() + 1, now.getDate()),
+                    status: 'active'
+                },
+            ];
+
+            try {
+                for (const loan of sampleLoans) {
+                    await addDoc(loansCollection, { ...loan, userId: userId });
+                }
+                showMessageBox('Sample data added successfully!');
+            } catch (error) {
+                console.error("Error adding sample data:", error);
+                showMessageBox('Error adding sample data. Check the console.', 'bg-red-500');
+            }
+        }
+        
+        // Function to update capital report in real-time
+        function updateCapitalReport(loans, capital) {
+            const activeLoans = loans.filter(loan => loan.status === 'active');
+            let totalOnLoan = 0;
+            activeLoans.forEach(loan => {
+                const { currentAmount } = calculateCurrentAmount(loan.principal, loan.rate, loan.createdAt, loan.dueDate);
+                totalOnLoan += currentAmount;
+            });
+
+            const availableCapital = capital.totalCapital - totalOnLoan;
+
+            const reportHtml = `
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-center">
+                    <div class="bg-blue-100 p-4 rounded-lg">
+                        <div class="text-4xl font-bold text-blue-800">P${(capital.totalCapital || 0).toFixed(2)}</div>
+                        <div class="text-sm font-semibold text-blue-700">Total Capital</div>
+                    </div>
+                    <div class="bg-red-100 p-4 rounded-lg">
+                        <div class="text-4xl font-bold text-red-800">P${totalOnLoan.toFixed(2)}</div>
+                        <div class="text-sm font-semibold text-red-700">Total On Loan</div>
+                    </div>
+                    <div class="bg-green-100 p-4 rounded-lg">
+                        <div class="text-4xl font-bold text-green-800">P${Math.max(0, availableCapital).toFixed(2)}</div>
+                        <div class="text-sm font-semibold text-green-700">Available to Borrow</div>
+                    </div>
+                </div>
+            `;
+            capitalReportOutput.innerHTML = reportHtml;
+        }
+
+        // Save total capital to Firestore
+        setCapitalBtn.addEventListener('click', async () => {
+            const totalCapital = parseFloat(totalCapitalInput.value);
+            if (isNaN(totalCapital) || totalCapital < 0) {
+                showMessageBox('Please enter a valid capital amount.', 'bg-red-500');
+                return;
+            }
+            const capitalDocRef = doc(db, 'artifacts', appId, 'users', userId, 'capital', 'total');
+            try {
+                await setDoc(capitalDocRef, { totalCapital: totalCapital });
+                showMessageBox('Total Capital updated successfully!');
+            } catch (error) {
+                console.error("Error setting capital:", error);
+                showMessageBox('Error updating capital. Check the console.', 'bg-red-500');
+            }
+        });
+
+        // Start listening to the database for changes
+        function startListeners() {
+            const loansCollection = collection(db, 'artifacts', appId, 'users', userId, 'loans');
+            const capitalDocRef = doc(db, 'artifacts', appId, 'users', userId, 'capital', 'total');
+
+            // Listen for changes to loans
+            onSnapshot(loansCollection, (snapshot) => {
+                const loans = [];
+                snapshot.forEach(doc => {
+                    loans.push({ id: doc.id, ...doc.data() });
+                });
+                renderLoans(loans);
+                // Trigger capital report update
+                onSnapshot(capitalDocRef, (capitalSnap) => {
+                    let capitalData = capitalSnap.data() || { totalCapital: 0 };
+                    updateCapitalReport(loans, capitalData);
+                }, (error) => {
+                    console.error("Error listening to capital:", error);
+                });
+            }, (error) => {
+                console.error("Error listening to loans:", error);
+                showMessageBox('Error fetching loans. Check the console.', 'bg-red-500');
+            });
+
+            // Initial load of capital data to set the input field
+            getDoc(capitalDocRef).then(capitalSnap => {
+                if (capitalSnap.exists()) {
+                    totalCapitalInput.value = capitalSnap.data().totalCapital;
+                }
+            });
+        }
+        
+        // Initial setup
+        window.onload = authenticateUser;
+        addSampleDataBtn.addEventListener('click', addSampleData);
+        closeModalBtn.addEventListener('click', () => modalContainer.classList.add('hidden'));
+
+        // Filter and sort listeners
+        filterButtons.forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                filterButtons.forEach(b => b.classList.remove('bg-gray-400'));
+                e.target.classList.add('bg-gray-400');
+                currentFilter = e.target.dataset.filter;
+                startListeners();
+            });
+        });
+
+        sortSelect.addEventListener('change', (e) => {
+            currentSort = e.target.value;
+            startListeners();
+        });
+    </script>
+</head>
+<body>
+
+    <div class="container">
+        <div class="header-section">
+            <h1 class="text-2xl font-bold text-gray-800">Loan Management System</h1>
+            <div id="userIdDisplay" class="user-id-display"></div>
+        </div>
+        
+        <form id="loanForm" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="form-group col-span-1 sm:col-span-2">
+                <label for="borrowerName" class="input-label">Borrower Name</label>
+                <input type="text" id="borrowerName" required class="input-field" placeholder="John Doe">
+            </div>
+            
+            <div class="form-group">
+                <label for="principal" class="input-label">Principal Amount (P)</label>
+                <input type="number" id="principal" min="0" required class="input-field" placeholder="e.g., 6000">
+            </div>
+
+            <div class="form-group">
+                <label for="rate" class="input-label">Monthly Interest Rate (%)</label>
+                <input type="number" id="rate" min="0" required class="input-field" placeholder="e.g., 25">
+            </div>
+            
+            <div class="form-group">
+                <label for="loanDate" class="input-label">Loan Date</label>
+                <input type="date" id="loanDate" required class="input-field">
+            </div>
+            
+            <div class="form-group">
+                <label for="referral" class="input-label">Referred By</label>
+                <input type="text" id="referral" class="input-field" placeholder="Friend, ad, etc.">
+            </div>
+            
+            <div class="form-group">
+                <label for="contact" class="input-label">Contact Information</label>
+                <input type="text" id="contact" class="input-field" placeholder="Email, phone number, etc.">
+            </div>
+
+            <div class="col-span-1 sm:col-span-2 mt-2">
+                <button type="submit" class="w-full px-6 py-3 bg-blue-600 text-white font-bold rounded-lg transition duration-200 hover:bg-blue-700">
+                    Add Loan
+                </button>
+            </div>
+        </form>
+        <button id="addSampleDataBtn" class="w-full px-6 py-3 mt-4 bg-gray-600 text-white font-bold rounded-lg transition duration-200 hover:bg-gray-700">
+            Add Sample Data
+        </button>
+
+        <div class="loan-list-container">
+            <h2 class="text-xl font-bold text-gray-800 mb-4">Your Loans</h2>
+            <div class="filter-sort-section mb-4">
+                <div class="flex space-x-2">
+                    <button class="filter-btn px-4 py-2 rounded-lg bg-blue-500 text-white text-sm font-medium" data-filter="active">Active</button>
+                    <button class="filter-btn px-4 py-2 rounded-lg bg-gray-300 text-gray-700 text-sm font-medium" data-filter="paid">Paid</button>
+                    <button class="filter-btn px-4 py-2 rounded-lg bg-gray-300 text-gray-700 text-sm font-medium" data-filter="archived">Archived</button>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <label for="sortSelect" class="text-sm font-semibold text-gray-700">Sort By:</label>
+                    <select id="sortSelect" class="px-2 py-1 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-blue-500">
+                        <option value="dueDate">Due Date</option>
+                        <option value="name">Borrower Name</option>
+                        <option value="principal">Principal Amount</option>
+                    </select>
+                </div>
+            </div>
+            <div id="loansList" class="space-y-4">
+                <!-- Loans will be rendered here dynamically -->
+            </div>
+        </div>
+        
+        <div class="capital-section">
+            <h2 class="text-xl font-bold text-gray-800 mb-4">Capital Management</h2>
+            <div class="form-group">
+                <label for="totalCapitalInput" class="input-label">Set Your Total Capital (P)</label>
+                <input type="number" id="totalCapitalInput" min="0" class="input-field" placeholder="e.g., 100000">
+            </div>
+            <button id="setCapitalBtn" class="w-full px-6 py-3 bg-green-600 text-white font-bold rounded-lg transition duration-200 hover:bg-green-700">
+                Update Total Capital
+            </button>
+            
+            <h3 class="text-lg font-bold text-gray-800 mt-6 mb-4">Capital Report</h3>
+            <div id="capitalReportOutput">
+                <!-- Capital report will be displayed here dynamically -->
+            </div>
+        </div>
+
+        <div class="report-section">
+            <h2 class="text-xl font-bold text-gray-800 mb-4">Monthly Reports</h2>
+            <div class="form-group">
+                <label for="reportMonth" class="input-label">Select Month</label>
+                <input type="month" id="reportMonth" class="input-field">
+            </div>
+            <button id="generateReportBtn" class="w-full px-6 py-3 bg-indigo-600 text-white font-bold rounded-lg transition duration-200 hover:bg-indigo-700">
+                Generate Report
+            </button>
+            <div id="reportOutput" class="mt-6">
+                <!-- Report will be displayed here -->
+            </div>
+        </div>
+    </div>
+
+    <div id="message-box" class="translate-y-full"></div>
+    
+    <!-- Modal for payment history -->
+    <div id="modalContainer" class="modal hidden">
+        <div class="modal-content">
+            <div class="flex justify-between items-center mb-4">
+                <h3 id="modalTitle" class="text-xl font-bold">Payment History</h3>
+                <button id="closeModalBtn" class="text-gray-500 hover:text-gray-800 font-bold text-xl">&times;</button>
+            </div>
+            <div id="modalContent">
+                <!-- Payment history will be displayed here dynamically -->
+            </div>
+        </div>
+    </div>
+
+</body>
+</html>
